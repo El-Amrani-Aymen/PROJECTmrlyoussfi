@@ -1,4 +1,7 @@
+
 """Point 4 : pipeline RAG simple.  Point 6 : agent LangChain qui choisit ses outils de recherche."""
+import ollama
+from ingestion import MEDIA_DIR, VISION_MODEL, clip_image_embedding, clip_text_embedding, store
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_model_call
 from langchain.messages import HumanMessage, ToolMessage
@@ -20,6 +23,7 @@ image_store = store("image_clip", 512)
 SYSTEM = """Tu es un assistant qui répond à des questions sur des documents techniques.
 Réponds uniquement à partir du contexte fourni et cite les pages sous la forme (p. N).
 Si la réponse n'est pas dans le contexte, réponds : "Je ne sais pas, l'information n'est pas dans le document."
+Si la question contient « Photo jointe », sa description est aussi une source valide : cite-la comme (photo).
 Réponds en français."""
 
 
@@ -29,6 +33,25 @@ def _format(nodes) -> tuple[str, list[dict]]:
     sources = [{"page": n.metadata["page"], "type": n.metadata["type"],
                 "image_path": n.metadata.get("image_path"), "text": n.get_content()} for n in nodes]
     return context, sources
+
+# ---------- Photos envoyées par l'utilisateur ----------
+PHOTO_DIR = MEDIA_DIR / "uploads"
+PHOTO_PROMPT = ("Décris cette image en détail. Recopie fidèlement tous les textes, formules, codes et valeurs lisibles. "
+                "Si c'est un équipement ou un panneau : voyants (couleur, allumé ou éteint), écrans, défauts visibles. "
+                "N'invente rien : ne décris que ce qui est visible. Réponds en français.")
+def with_photo(question: str, photo_path: str) -> tuple[str, list[dict]]:
+    """Décrit la photo (modèle de vision) et cherche les figures du document les plus proches (CLIP).
+    Retourne (question enrichie de la description, figures proches pour l'affichage)."""
+    reply = ollama.chat(model=VISION_MODEL, options={"num_predict": 800},
+                        messages=[{"role": "user", "content": PHOTO_PROMPT, "images": [photo_path]}])
+    description = reply["message"]["content"]
+    result = image_store.query(VectorStoreQuery(query_embedding=clip_image_embedding(photo_path), similarity_top_k=2))
+    figures = _format(result.nodes)[1]
+    for f in figures:
+        f["type"] = "image proche de ta photo"
+    enriched = f"[Photo jointe par l'utilisateur, description automatique : {description}]\n\n{question}"
+    figures.insert(0, {"page": "-", "type": "description de la photo", "image_path": None, "text": description})
+    return enriched, figures
 
 
 # ---------- Point 4 : RAG simple (toujours la même chaîne : recherche -> prompt -> LLM) ----------
@@ -61,7 +84,10 @@ même si la conversation contient déjà des résultats (ils concernaient d'autr
 - search_text : pour le contenu (texte, chiffres, tableaux, descriptions de figures).
 - search_images : quand on demande une figure, un schéma ou une image (requête en anglais).
 Ensuite réponds uniquement à partir des résultats des outils, en citant les pages sous la forme (p. N).
-Si les résultats ne contiennent pas la réponse, réponds : "Je ne sais pas, l'information n'est pas dans le document."
+Si le message contient « Photo jointe », sa description est une source valide : réponds à partir d'elle (cite-la comme (photo)),
+et complète avec les outils de recherche si la question concerne aussi les documents.
+Réponds uniquement à partir de la photo jointe et des résultats des outils, en citant les pages sous la forme (p. N).
+Si ni la photo ni les résultats ne contiennent la réponse, réponds : "Je ne sais pas, l'information n'est pas dans le document."
 Réponds en français."""
 
 @wrap_model_call
