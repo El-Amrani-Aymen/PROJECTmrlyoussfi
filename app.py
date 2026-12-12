@@ -1,18 +1,19 @@
-"""Point 5 : interface Streamlit (chargement du PDF, photos, questions, réponses avec sources)."""
+"""Point 5 : interface Streamlit (PDF, photos, questions, réponses avec sources, validation des tickets)."""
 import uuid
 from pathlib import Path
 
 import streamlit as st
 
+import maintenance_db as db
 from agent import PHOTO_DIR, ask, rag, with_photo
 from ingestion import MEDIA_DIR, ingest
 
-st.set_page_config(page_title="RAG multimodal agentique", layout="wide")
-st.title("RAG multimodal agentique")
+st.set_page_config(page_title="MaintiDoc", layout="wide")
+st.title("MaintiDoc")
+db.init()
 
-# st.session_state survit aux ré-exécutions du script à chaque interaction
 if "thread_id" not in st.session_state:
-    st.session_state.thread_id = str(uuid.uuid4())  # une conversation = une mémoire d'agent
+    st.session_state.thread_id = str(uuid.uuid4())
     st.session_state.history = []
 
 with st.sidebar:
@@ -60,7 +61,7 @@ if prompt:
         if photo_path:
             st.image(photo_path, width=300)
         st.markdown(question)
-    with st.chat_message("assistant"), st.spinner("Analyse de la photo, recherche et génération…"):
+    with st.chat_message("assistant"), st.spinner("Analyse, recherche et génération…"):
         asked, figures = (with_photo(question, photo_path) if photo_path else (question, []))
         if mode == "RAG simple":
             answer, sources = rag(asked)
@@ -69,3 +70,27 @@ if prompt:
         sources = figures + sources
         show(answer, sources)
     st.session_state.history += [("user", question, [], photo_path), ("assistant", answer, sources, None)]
+
+# Validation humaine des tickets : seul ce panneau peut faire passer un brouillon à "créé"
+# (placé en fin de script pour afficher aussi un brouillon créé pendant cette exécution)
+with st.sidebar:
+    st.divider()
+    st.subheader("Tickets à valider")
+    drafts = db.list_tickets("brouillon")
+    if not drafts:
+        st.caption("Aucun brouillon en attente.")
+    for t in drafts:
+        st.markdown(f"**#{t['id']} · {t['equipment']}** ({t['priority']})  \n{t['title']}")
+        st.caption(t["description"])
+        ok, no = st.columns(2)
+        if ok.button("Valider", key=f"ok{t['id']}"):
+            db.set_status(t["id"], "créé")
+            st.rerun()
+        if no.button("Rejeter", key=f"no{t['id']}"):
+            db.set_status(t["id"], "rejeté")
+            st.rerun()
+    created = db.list_tickets("créé")
+    if created:
+        with st.expander(f"Tickets créés ({len(created)})"):
+            for t in created:
+                st.caption(f"#{t['id']} · {t['equipment']} · {t['title']}")

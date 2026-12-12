@@ -87,6 +87,8 @@ sur CPU). Les descriptions sont ensuite gardées en cache dans `media/`.
 | `app.py` | interface Streamlit |
 | `docker-compose.yml` | service PostgreSQL + pgvector |
 | `media/` | PDF chargés, captures des figures/tableaux et leurs descriptions |
+| `maintenance_db.py` | historique des interventions et tickets (PostgreSQL) |
+| `mcp_server.py` | serveur MCP : historique et brouillon de ticket (validation humaine requise) |
 
 ## Limites connues
 
